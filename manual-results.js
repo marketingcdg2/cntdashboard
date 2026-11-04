@@ -3,7 +3,7 @@ const keys=['project','platform','scope','name','date'];
 const metrics=['qualify','nonQualify','clickLine'];
 const validDate=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-export function validResult(row){return row && row.project==='mono' && row.platform==='meta' && ['group','creative'].includes(row.scope) && typeof row.name==='string' && row.name.trim().length>0 && row.name.length<=500 && validDate(row.date) && row.date<=today() && metrics.every(k=>Number.isSafeInteger(row[k])&&row[k]>=0&&row[k]<=1e8) && Number.isSafeInteger(row.version??0) && (row.version??0)>=0;}
+export function validResult(row){return row && ['mono','mews'].includes(row.project) && row.platform==='meta' && ['group','creative'].includes(row.scope) && typeof row.name==='string' && row.name.trim().length>0 && row.name.length<=500 && validDate(row.date) && row.date<=today() && metrics.every(k=>Number.isSafeInteger(row[k])&&row[k]>=0&&row[k]<=1e8) && Number.isSafeInteger(row.version??0) && (row.version??0)>=0;}
 const values=row=>[...keys,...metrics].map(k=>row[k]);
 export async function resultStore(request,db,actor){
  const url=new URL(request.url);
@@ -11,7 +11,7 @@ export async function resultStore(request,db,actor){
  if(!actor)return json({error:'กรุณาเข้าสู่ระบบ',authRequired:true},401);
  try{
   if(request.method==='GET' && url.pathname==='/api/manual-results'){
-   const project=url.searchParams.get('project');if(project!=='mono')return json({error:'โครงการนี้หยุดใช้งานชั่วคราว'},400);
+   const project=url.searchParams.get('project');if(!['mono','mews'].includes(project))return json({error:'โครงการไม่ถูกต้อง'},400);
    const result=await db.prepare('SELECT project,platform,scope,name,date,qualify,nonQualify,clickLine,version,updated_at FROM manual_results WHERE project=? ORDER BY date,name').bind(project).all();
    return json({data:result.results,writable:true});
   }
