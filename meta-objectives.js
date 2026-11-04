@@ -1,7 +1,7 @@
-const ACCOUNT='783833721188530';
+import {ACCOUNTS} from './report-worker.js';
 export const OBJECTIVE_SCHEMA=`CREATE TABLE IF NOT EXISTS meta_objective_ranges (project TEXT NOT NULL,since TEXT NOT NULL,until TEXT NOT NULL,payload TEXT NOT NULL,fetched_at INTEGER NOT NULL,complete INTEGER NOT NULL,PRIMARY KEY(project,since,until))`;
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
-export async function objectiveSummary(since,until,token,requestGraph=fetch){
+async function accountSummary(ACCOUNT,since,until,token,requestGraph){
  async function read(params){
   let url=new URL(`https://graph.facebook.com/v21.0/act_${ACCOUNT}/insights`);
   for(const [k,v] of Object.entries({...params,time_range:JSON.stringify({since,until}),limit:'500'}))url.searchParams.set(k,v);
@@ -31,19 +31,28 @@ export async function objectiveSummary(since,until,token,requestGraph=fetch){
  }));
  return Object.fromEntries(entries);
 }
+export async function objectiveSummary(since,until,token,requestGraph=fetch,project='mono'){
+ if(!Object.hasOwn(ACCOUNTS,project))throw Error('Invalid project');
+ const summaries=[];
+ for(const account of ACCOUNTS[project])summaries.push(await accountSummary(account,since,until,token,requestGraph));
+ return Object.fromEntries(['awareness','traffic'].map(key=>[key,{
+  reach:summaries.length===1?summaries[0][key].reach:null,
+  linkClicks:summaries.reduce((sum,item)=>sum+item[key].linkClicks,0)
+ }]));
+}
 export async function withObjectives(request,env,token,getReport,fetchSummary=objectiveSummary,now=Date.now()){
  const response=await getReport();if(!response.ok)return response;
- const data=await response.json(),url=new URL(request.url),since=url.searchParams.get('since'),until=url.searchParams.get('until');
+ const data=await response.json(),url=new URL(request.url),since=url.searchParams.get('since'),until=url.searchParams.get('until'),project=url.searchParams.get('project');
  try{
   const db=env.RESULTS_DB;await db.prepare(OBJECTIVE_SCHEMA).run();
-  const cached=await db.prepare('SELECT payload,fetched_at,complete FROM meta_objective_ranges WHERE project=? AND since=? AND until=?').bind('mono',since,until).first();
+  const cached=await db.prepare('SELECT payload,fetched_at,complete FROM meta_objective_ranges WHERE project=? AND since=? AND until=?').bind(project,since,until).first();
   let summary;
   if(cached&&url.searchParams.get('refresh')!=='1'&&(cached.complete||now-cached.fetched_at<=300000)){try{summary=JSON.parse(cached.payload);}catch{}}
   if(!summary){
-   summary=await fetchSummary(since,until,token);
+   summary=await fetchSummary(since,until,token,fetch,project);
    const complete=Number(until<=data.coverage.completeUntil);
-   await db.prepare('INSERT INTO meta_objective_ranges(project,since,until,payload,fetched_at,complete) VALUES(?,?,?,?,?,?) ON CONFLICT(project,since,until) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,complete=excluded.complete WHERE excluded.fetched_at>=meta_objective_ranges.fetched_at').bind('mono',since,until,JSON.stringify(summary),now,complete).run();
+   await db.prepare('INSERT INTO meta_objective_ranges(project,since,until,payload,fetched_at,complete) VALUES(?,?,?,?,?,?) ON CONFLICT(project,since,until) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,complete=excluded.complete WHERE excluded.fetched_at>=meta_objective_ranges.fetched_at').bind(project,since,until,JSON.stringify(summary),now,complete).run();
   }
   return json({...data,objectives:summary});
- }catch{return json({error:'โหลด Reach และคลิกลิงก์ไม่สำเร็จ กรุณาลองอีกครั้ง'},503);}
+ }catch{return json({...data,objectives:null,notice:'ข้อมูลค่าใช้จ่ายและผลลัพธ์โหลดแล้ว แต่ยังโหลด Reach และคลิกลิงก์ไม่สำเร็จ'});}
 }

@@ -1,10 +1,9 @@
-const ACCOUNTS={mono:['783833721188530'],mews:['1003863749343307','1822065945093567']};
+export const ACCOUNTS={mono:['783833721188530'],mews:['1003863749343307','1822065945093567']};
 const validDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s||'') && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export async function report(request,token,requestGraph=fetch){
  const url=new URL(request.url),project=url.searchParams.get('project'),since=url.searchParams.get('since'),until=url.searchParams.get('until');
  if(!Object.hasOwn(ACCOUNTS,project||'')||!validDate(since)||!validDate(until)||since>until||(Date.parse(until)-Date.parse(since))/86400000>366)return json({error:'เลือกโครงการและช่วงวันที่ไม่เกิน 367 วัน'},400);
- if(project==='mews')return json({error:'หยุดดึงข้อมูล Mews ชั่วคราว'},503);
  if(!token)return json({error:'ยังไม่ได้ตั้งค่า Meta access token'},503);
  try{
  const fetchedDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());

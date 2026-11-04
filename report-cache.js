@@ -5,12 +5,11 @@ const today=now=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'
 const dateValid=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 export async function cachedReport(request,env,token,fetchReport=report,now=Date.now()){
  const url=new URL(request.url),project=url.searchParams.get('project'),since=url.searchParams.get('since'),until=url.searchParams.get('until'),refresh=url.searchParams.get('refresh')==='1';
- if(project==='mews')return json({error:'หยุดดึงข้อมูล Mews ชั่วคราว'},503);
- if(project!=='mono'||!dateValid(since)||!dateValid(until)||since>until||until>today(now)||(Date.parse(until)-Date.parse(since))/86400000>366)return json({error:'เลือกโครงการและช่วงวันที่ไม่เกิน 367 วัน'},400);
+ if(!['mono','mews'].includes(project)||!dateValid(since)||!dateValid(until)||since>until||until>today(now)||(Date.parse(until)-Date.parse(since))/86400000>366)return json({error:'เลือกโครงการและช่วงวันที่ไม่เกิน 367 วัน'},400);
  if(!env.RESULTS_DB)return json({error:'ยังไม่พร้อมเชื่อมต่อฐานข้อมูลรายงาน'},503);
  try{
   const db=env.RESULTS_DB,dates=[];for(let d=since;d<=until;d=shift(d))dates.push(d);
-  const stored=await db.prepare('SELECT date,payload,fetched_at,complete FROM meta_report_days WHERE project=? AND date>=? AND date<=? AND schema_version=1').bind(project,since,until).all();
+  const stored=await db.prepare('SELECT date,payload,fetched_at,complete FROM meta_report_days_v2 WHERE project=? AND date>=? AND date<=? AND schema_version=1').bind(project,since,until).all();
   const cached=new Map();
   for(const item of stored.results){try{const rows=JSON.parse(item.payload);if(Array.isArray(rows)&&rows.every(r=>r.date===item.date))cached.set(item.date,{...item,rows});}catch{}}
   const missing=dates.filter(d=>refresh||!cached.has(d)||(!cached.get(d).complete&&(d<today(now)||now-cached.get(d).fetched_at>300000)));
@@ -27,7 +26,7 @@ export async function cachedReport(request,env,token,fetchReport=report,now=Date
    }
   }
   const writes=[];
-  for(let i=0;i<updates.length;i+=20){const chunk=updates.slice(i,i+20);writes.push(db.prepare('INSERT INTO meta_report_days(project,date,payload,fetched_at,complete,schema_version) VALUES '+chunk.map(()=>'(?,?,?,?,?,1)').join(',')+' ON CONFLICT(project,date) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,complete=excluded.complete,schema_version=1 WHERE excluded.fetched_at>=meta_report_days.fetched_at').bind(...chunk.flat()));}
+  for(let i=0;i<updates.length;i+=20){const chunk=updates.slice(i,i+20);writes.push(db.prepare('INSERT INTO meta_report_days_v2(project,date,payload,fetched_at,complete,schema_version) VALUES '+chunk.map(()=>'(?,?,?,?,?,1)').join(',')+' ON CONFLICT(project,date) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,complete=excluded.complete,schema_version=1 WHERE excluded.fetched_at>=meta_report_days_v2.fetched_at').bind(...chunk.flat()));}
   if(writes.length)await db.batch(writes);
   const rows=dates.flatMap(d=>cached.get(d).rows),daily=dates.filter(date=>cached.get(date).complete || cached.get(date).rows.length).map(date=>{const sum={date,spend:0,impressions:0,clicks:0,messages:0};for(const row of cached.get(date).rows)for(const k of ['spend','impressions','clicks','messages'])sum[k]+=Number(row[k])||0;return sum;});
   // A successful request confirms historical zero days; today remains incomplete.
